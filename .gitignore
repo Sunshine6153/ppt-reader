@@ -2,6 +2,8 @@
 .env
 __pycache__/
 *.pyc
+.DS_Store
+*.pptx
 
 # 输出目录（所有翻译结果）
 output/
