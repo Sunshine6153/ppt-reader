@@ -19,37 +19,57 @@
 
 ## 快速开始
 
+### macOS / Linux
+
 ```bash
 # 1. 安装依赖
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# 2. 配置 API Key（编辑 .env）
+# 2. 配置 API Key
 cp .env.example .env
-# 填入 DEEPSEEK_API_KEY=sk-xxxxx
+# 编辑 .env，填入 DEEPSEEK_API_KEY=sk-xxxxx
 
-# 3. 放入课件，取个有意义的名字
-cp ~/Downloads/OS-Chapter3-Processes.pptx .
-
-# 4. 一键运行
+# 3. 运行（单个 PPT）
 ./run.sh OS-Chapter3-Processes.pptx
 ```
+
+### Windows (PowerShell / CMD)
+
+```powershell
+# 1. 安装依赖
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+
+# 2. 配置 API Key
+copy .env.example .env
+# 编辑 .env，填入 DEEPSEEK_API_KEY=sk-xxxxx
+
+# 3. 运行（直接用 python，不需要 run.sh）
+python ppt_translator.py OS-Chapter3-Processes.pptx
+```
+
+> **Windows 用户注意**：`run.sh` 是给 macOS/Linux 用的 bash 脚本。Windows 下直接 `python ppt_translator.py` 即可，功能完全一样。
 
 ## 使用方式
 
 ```bash
-# 单个 PPT
+# 单个 PPT（macOS/Linux）
 ./run.sh Database-Chapter7-Normalization.pptx
 
+# 单个 PPT（Windows / 通用）
+python ppt_translator.py Database-Chapter7-Normalization.pptx
+
 # 批量处理（每个 PPT 独立输出文件夹）
-./run.sh OS-Chapter3.pptx Compilers-Chapter5.pptx
+python ppt_translator.py OS-Chapter3.pptx Compilers-Chapter5.pptx
 
 # 通配符批量
-./run.sh *.pptx
+python ppt_translator.py *.pptx
 
 # 不带参数 → 使用 .env 中的 INPUT_PPTX
-./run.sh
+python ppt_translator.py
 ```
 
 ## 输出文件
@@ -78,11 +98,11 @@ output/
 翻译过程中如果网络断了/API 挂了/电脑没电了：
 
 ```bash
-# 直接重新运行，已翻译的页面全部自动跳过
-./run.sh OS-Chapter3-Processes.pptx
+# 直接重新运行同一命令，已翻译的页面全部自动跳过
+python ppt_translator.py OS-Chapter3-Processes.pptx
 ```
 
-> 原理：每翻译完一页立即写入 `temp_output.json`，重新运行时检测已完成页码并跳过。
+> 原理：每翻译完一页立即写入 `output/<课件名>/temp_output.json`，重新运行时检测已完成页码并跳过。
 
 ## 配置说明（.env）
 
@@ -124,10 +144,16 @@ OUTPUT_ROOT=output                 # 输出根目录
 如果对精讲结果不满意，只想重跑 Reduce 阶段（不动翻译）：
 
 ```bash
-# 删除旧的 final_summary.md 然后重跑，Map 阶段会全部跳过
+# macOS/Linux
 rm output/XXX/final_summary.md
-./run.sh XXX.pptx
+python ppt_translator.py XXX.pptx
+
+# Windows
+del output\XXX\final_summary.md
+python ppt_translator.py XXX.pptx
 ```
+
+> Map 阶段会自动跳过已翻译页面，仅重跑分段+精讲。
 
 ### ⚠️ 已知限制
 - 不支持 PPT 中的图片/图表翻译（仅提取文本）
