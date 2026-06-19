@@ -1,0 +1,14 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+
+# 输出目录（所有翻译结果）
+output/
+
+# 根目录临时文件（旧版残留）
+temp_output.json
+temp_output.json.tmp
+full_translation.md
+final_summary.md
+ppt_translator.log
