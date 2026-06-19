@@ -20,6 +20,7 @@ PPT Map-Reduce 翻译与知识总结工具
   python ppt_translator.py input/*.pptx             # 批量处理（每个文件独立文件夹）
 """
 
+import io
 import json
 import os
 import re
@@ -32,8 +33,17 @@ from pathlib import Path
 from typing import Optional
 
 import requests
+from PIL import Image
 from pptx import Presentation
 from pptx.util import Inches
+
+# OCR 依赖（可选，未安装时优雅降级）
+try:
+    import pytesseract
+    HAS_TESSERACT = True
+except ImportError:
+    pytesseract = None  # type: ignore
+    HAS_TESSERACT = False
 from tenacity import (
     retry,
     stop_after_attempt,
@@ -61,6 +71,14 @@ CONCURRENT_CHUNKS = int(os.getenv("CONCURRENT_CHUNKS", "4"))
 
 # 输出根目录（所有翻译结果统一放在这个目录下）
 OUTPUT_ROOT = os.getenv("OUTPUT_ROOT", "output")
+
+# 图片识别模式：ocr（本地 OCR 提取文字）/ off（跳过所有图片）
+IMAGE_MODE = os.getenv("IMAGE_MODE", "ocr")
+
+# 图片过滤阈值（跳过小图/装饰图）
+IMAGE_MIN_WIDTH = int(os.getenv("IMAGE_MIN_WIDTH", "150"))    # 像素
+IMAGE_MIN_HEIGHT = int(os.getenv("IMAGE_MIN_HEIGHT", "150"))
+IMAGE_MIN_SIZE_KB = int(os.getenv("IMAGE_MIN_SIZE_KB", "15"))  # KB
 
 # 重试配置
 MAX_RETRIES = 3
@@ -181,6 +199,81 @@ def safe_api_call(func, *args, **kwargs):
 # 第 1 部分：PPT 文本提取
 # ============================================================
 
+def is_meaningful_image(img_bytes: bytes, width_px: int, height_px: int) -> bool:
+    """
+    过滤装饰性小图/图标。
+    条件：尺寸 > 阈值 且 文件大小 > 阈值。
+    """
+    if width_px < IMAGE_MIN_WIDTH or height_px < IMAGE_MIN_HEIGHT:
+        return False
+    if len(img_bytes) < IMAGE_MIN_SIZE_KB * 1024:
+        return False
+    return True
+
+
+def ocr_image(img_bytes: bytes) -> str:
+    """
+    对图片二进制数据执行 OCR，提取其中的文字。
+
+    使用 tesseract（英文为主，同时识别常见拉丁字符）。
+    返回提取到的文字；如果 OCR 未安装或失败，返回空字符串。
+    """
+    if not HAS_TESSERACT:
+        logger.warning("  [OCR] pytesseract 未安装，跳过图片文字提取")
+        return ""
+
+    try:
+        image = Image.open(io.BytesIO(img_bytes))
+        # 转 RGB（处理 RGBA / 调色板模式）
+        if image.mode not in ("RGB", "L"):
+            image = image.convert("RGB")
+
+        text = pytesseract.image_to_string(image, lang="eng").strip()
+
+        # 过滤掉纯噪音结果（全是非字母数字字符）
+        alnum = re.sub(r"[^a-zA-Z0-9]", "", text)
+        if len(alnum) < 3:
+            return ""
+
+        return text
+    except Exception as e:
+        logger.warning(f"  [OCR] 图片处理失败: {e}")
+        return ""
+
+
+def extract_images_from_slide(slide) -> list[str]:
+    """
+    从幻灯片中提取所有"有意义"图片，并返回 OCR 结果列表。
+
+    Returns:
+        list[str]: 每张图片提取到的文字（空结果已过滤）
+    """
+    if IMAGE_MODE == "off":
+        return []
+
+    results = []
+    for shape in slide.shapes:
+        if shape.shape_type != 13:  # MSO_SHAPE_TYPE.PICTURE
+            continue
+        try:
+            img_bytes = shape.image.blob
+            # 估算像素尺寸（EMU → px, 1 inch = 914400 EMU, assume 96 dpi）
+            width_px = int(shape.width / 914400 * 96)
+            height_px = int(shape.height / 914400 * 96)
+
+            if not is_meaningful_image(img_bytes, width_px, height_px):
+                continue
+
+            text = ocr_image(img_bytes)
+            if text:
+                results.append(text)
+        except Exception as e:
+            logger.warning(f"  [图片] 提取图片失败: {e}")
+            continue
+
+    return results
+
+
 def extract_text_from_slide(slide) -> str:
     """
     从 pptx Slide 对象中提取所有文本。
@@ -204,6 +297,11 @@ def extract_text_from_slide(slide) -> str:
 
         if shape.shape_type == 6:  # MSO_SHAPE_TYPE.GROUP
             _extract_from_group(shape, texts)
+
+    # ---- 图片 OCR ----
+    image_texts = extract_images_from_slide(slide)
+    for img_text in image_texts:
+        texts.append(f"[图片文字]: {img_text}")
 
     return "\n".join(texts)
 
